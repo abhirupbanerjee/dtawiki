@@ -1,0 +1,70 @@
+
+networks:
+  wiki_network:
+    name: wiki_network
+    driver: bridge
+
+volumes:
+  traefik_acme:
+  wiki_db_data:
+  wiki_data:
+
+services:
+  traefik:
+    image: traefik:v3.0
+    container_name: traefik
+    restart: unless-stopped
+    networks:
+      - wiki_network
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik.yml:/traefik.yml:ro
+      - traefik_acme:/acme
+    environment:
+      - LETS_ENCRYPT_EMAIL=${LETS_ENCRYPT_EMAIL}
+
+  wiki_db:
+    image: postgres:15-alpine
+    container_name: wiki_db
+    restart: unless-stopped
+    networks:
+      - wiki_network
+    environment:
+      POSTGRES_DB: wiki
+      POSTGRES_USER: wikijs
+      POSTGRES_PASSWORD: ${WIKI_DB_PASSWORD}
+    volumes:
+      - wiki_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wikijs"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  wiki:
+    image: requarks/wiki:2
+    container_name: wiki
+    restart: unless-stopped
+    networks:
+      - wiki_network
+    environment:
+      DB_TYPE: postgres
+      DB_HOST: wiki_db
+      DB_PORT: 5432
+      DB_USER: wikijs
+      DB_PASS: ${WIKI_DB_PASSWORD}
+      DB_NAME: wiki
+    depends_on:
+      wiki_db:
+        condition: service_healthy
+    volumes:
+      - wiki_data:/wiki/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.wiki.rule=Host(`wiki.gea.abhirup.app`)"
+      - "traefik.http.routers.wiki.entrypoints=websecure"
+      - "traefik.http.routers.wiki.tls.certresolver=letsencrypt"
+      - "traefik.http.services.wiki.loadbalancer.server.port=3000"
